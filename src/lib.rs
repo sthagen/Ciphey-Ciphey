@@ -18,6 +18,13 @@
 //! let detection = plaintext.detection.as_ref().unwrap();
 //! assert_eq!(detection.description, "Internet Protocol (IP) Address Version 4");
 //! ```
+//!
+//! The library is written to build for WebAssembly with its default features and no flags
+//! (`cargo build --lib --target wasm32-unknown-unknown`), once its gibberish-or-not and
+//! LemmeKnow dependencies are replaced by versions that build there. On WebAssembly the
+//! search runs on the caller's thread and stops at the timeout by itself, there is no
+//! cache, the human checker never asks, and the CLI, the config file and wordlist files
+//! aren't available. See `docs/wasm.md` in the repository.
 // Warns in case we forget to include documentation
 #![warn(
     missing_docs,
@@ -32,6 +39,7 @@ mod api_library_input_struct;
 /// Checkers is a module that contains the functions that check if the input is plaintext
 pub mod checkers;
 /// CLI Arg Parsing library
+#[cfg(not(target_family = "wasm"))]
 pub mod cli;
 /// CLI Input Parser parses the input from the CLI and returns a struct.
 mod cli_input_parser;
@@ -50,6 +58,8 @@ mod cli_input_parser;
 /// assert!(!warning_msg.is_empty());
 /// ```
 pub mod cli_pretty_printing;
+/// The clock the search's timeout and the decoders' time limits are measured with
+mod clock;
 /// The Config module enables a configuration module
 /// Like a global API to access config details
 pub mod config;
@@ -62,12 +72,15 @@ mod error;
 /// The filtration system builds what decoders to use at runtime
 /// By default it will use them all.
 mod filtration_system;
+/// rayon's parallel iterators on native targets, sequential ones on WebAssembly
+mod parallel;
 /// The searcher is the thing which searches for the plaintext
 /// It is the core of the program.
 mod searchers;
 /// Storage module for dictionaries and invisible characters
 pub mod storage;
 /// Timer for internal use
+#[cfg(not(target_family = "wasm"))]
 mod timer;
 
 use checkers::{
@@ -77,6 +90,7 @@ use checkers::{
     wait_athena::WaitAthena,
 };
 use log::debug;
+#[cfg(not(target_family = "wasm"))]
 use std::time::SystemTime;
 
 use crate::{
@@ -144,6 +158,7 @@ pub use error::CipheyError;
 /// * [`CipheyError::Timeout`] if `config.timeout` expires before the search finishes.
 ///   Never returned in `top_results` mode, which always runs until the timeout.
 pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResult>, CipheyError> {
+    #[cfg(not(target_family = "wasm"))]
     let start_time = SystemTime::now();
 
     // Reject a bad regex here instead of panicking in the regex checker later.
@@ -164,13 +179,17 @@ pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResu
     //   (which can be an intermediate encoding) isn't the answer for other runs
     // * in top_results mode: every candidate has to be found by searching, and the one
     //   returned is just the first candidate, not a confirmed plaintext
+    // WebAssembly builds have no cache: it is a SQLite database in the home directory.
+    #[cfg(not(target_family = "wasm"))]
     let use_cache = modified_config.regex.is_none() && !modified_config.top_results;
 
     config::set_global_config(modified_config);
     let text = text.to_string();
 
     /* Initializing database */
+    #[cfg(not(target_family = "wasm"))]
     let db_result = storage::database::setup_database();
+    #[cfg(not(target_family = "wasm"))]
     match db_result {
         Ok(_) => (),
         Err(e) => {
@@ -181,59 +200,29 @@ pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResu
         }
     };
 
-    /*  Checks to see if the encoded text already exists in the cache
-     *  returns cached result if so
-     */
+    // A cached plaintext is checked again before it is returned, like a new candidate
+    // would be: the checkers that accepted it may have been wrong (and are stricter now),
+    // and with the human checker on, the user gets asked. A cached answer that fails is
+    // forgotten and the input is searched again.
+    #[cfg(not(target_family = "wasm"))]
     let cache_result = if use_cache {
         storage::database::read_cache(&text)
     } else {
         Ok(None)
     };
+    #[cfg(not(target_family = "wasm"))]
     match cache_result {
-        Ok(cache_row) => match cache_row {
-            Some(row) => {
-                log::debug!("Cache hit for text: {}", text);
-                cli_pretty_printing::success(&format!(
-                    "DEBUG: lib.rs - Cache hit for text: {}",
-                    text
-                ));
-                let path_result: Result<Vec<CrackResult>, serde_json::Error> = row
-                    .path
-                    .iter()
-                    .map(|crack_json| {
-                        let json_result = serde_json::from_str(crack_json);
-                        match json_result {
-                            Ok(crack_result) => Ok(crack_result),
-                            Err(e) => {
-                                cli_pretty_printing::warning(&format!(
-                                    "Error deserializing cache result: {}",
-                                    e
-                                ));
-                                Err(e)
-                            }
-                        }
-                    })
-                    .collect();
-                if let Ok(path) = path_result {
-                    return Ok(Some(DecoderResult {
-                        text: vec![row.decoded_text],
-                        path,
-                    }));
-                }
+        Ok(Some(row)) => {
+            log::debug!("Cache hit for text: {}", text);
+            if let Some(result) = cached_result(row) {
+                return Ok(Some(result));
             }
-            None => {
-                cli_pretty_printing::success(&format!(
-                    "DEBUG: lib.rs - Did not find text \"{}\" in cache",
-                    text.clone()
-                ));
+            if let Err(e) = storage::database::delete_cache(&text) {
+                log::warn!("Could not remove a rejected plaintext from the cache: {e}");
             }
-        },
-        Err(e) => {
-            cli_pretty_printing::warning(&format!(
-                "DEBUG: lib.rs - Error trying to read from cache: {}",
-                e
-            ));
         }
+        Ok(None) => log::debug!("Did not find text {:?} in cache", text),
+        Err(e) => log::warn!("Could not read the cache: {e}"),
     }
 
     // Every check from here on runs LemmeKnow (unless a regex crib replaces the checkers),
@@ -259,6 +248,7 @@ pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResu
             path: vec![crack_result],
         };
 
+        #[cfg(not(target_family = "wasm"))]
         if use_cache {
             let cache_result = success_result_to_cache(&text, start_time, &output);
             match cache_result {
@@ -296,6 +286,7 @@ pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResu
         ));
     }
 
+    #[cfg(not(target_family = "wasm"))]
     if let Some(output) = &result {
         if use_cache {
             let cache_result = success_result_to_cache(&text, start_time, output);
@@ -314,9 +305,46 @@ pub fn perform_cracking(text: &str, config: Config) -> Result<Option<DecoderResu
     Ok(result)
 }
 
+/// The result stored in a cache row, if its plaintext still passes the checkers (and the
+/// human checker, if it is on).
+#[cfg(not(target_family = "wasm"))]
+fn cached_result(row: storage::database::CacheRow) -> Option<DecoderResult> {
+    let path: Vec<CrackResult> = row
+        .path
+        .iter()
+        .map(|crack_json| serde_json::from_str(crack_json))
+        .collect::<Result<_, _>>()
+        .map_err(|e| log::warn!("Error deserializing cache result: {e}"))
+        .ok()?;
+    if !check_plaintext(&row.decoded_text).is_identified {
+        log::debug!(
+            "Cached plaintext {:?} is not accepted any more",
+            row.decoded_text
+        );
+        return None;
+    }
+    Some(DecoderResult {
+        text: vec![row.decoded_text],
+        path,
+    })
+}
+
 /// Checks if the given input is plaintext or not
 /// Used at the start of the program to not waste CPU cycles
+///
+/// A CTF flag whose prefix has no flag word (`SEKAI{...}`) isn't taken as plaintext here:
+/// input shaped like that is far more likely a Caesar shift or Atbash of a flag
+/// (`FRXNV{...}`), which keeps the shape, than a flag someone wants decoded.
 fn check_if_input_text_is_plaintext(text: &str) -> CheckResult {
+    if get_config().regex.is_none() && checkers::lemmeknow_checker::is_unmarked_ctf_flag(text) {
+        return CheckResult::new(&Checker::<Athena>::new());
+    }
+    check_plaintext(text)
+}
+
+/// Runs the checkers on `text` the way the search does: Athena, or WaitAthena in
+/// `top_results` mode.
+fn check_plaintext(text: &str) -> CheckResult {
     let config = get_config();
 
     if config.top_results {
@@ -329,6 +357,7 @@ fn check_if_input_text_is_plaintext(text: &str) -> CheckResult {
 }
 
 /// Stores a successful DecoderResult into the cache table
+#[cfg(not(target_family = "wasm"))]
 fn success_result_to_cache(
     text: &String,
     start_time: SystemTime,
@@ -400,6 +429,7 @@ pub fn reset_decoder_stats() {
 
 /// Gets the test directory path
 #[doc(hidden)]
+#[cfg(not(target_family = "wasm"))]
 pub fn get_test_dir_path() -> std::path::PathBuf {
     let mut path = dirs::home_dir().expect("Could not find home directory");
     path.push(".ciphey");
@@ -409,6 +439,7 @@ pub fn get_test_dir_path() -> std::path::PathBuf {
 
 /// Sets the global database path
 #[doc(hidden)]
+#[cfg(not(target_family = "wasm"))]
 pub fn set_test_db_path() {
     let mut path = get_test_dir_path();
     std::fs::create_dir_all(&path).expect("Could not create .ciphey directory");
@@ -418,12 +449,14 @@ pub fn set_test_db_path() {
 
 /// Helper struct for testing database
 #[doc(hidden)]
+#[cfg(not(target_family = "wasm"))]
 pub struct TestDatabase {
     /// PathBuf to database file
     pub path: std::path::PathBuf,
 }
 
 #[doc(hidden)]
+#[cfg(not(target_family = "wasm"))]
 impl Default for TestDatabase {
     fn default() -> Self {
         TestDatabase {
@@ -433,6 +466,7 @@ impl Default for TestDatabase {
 }
 
 #[doc(hidden)]
+#[cfg(not(target_family = "wasm"))]
 impl Drop for TestDatabase {
     fn drop(&mut self) {
         let mut db_file_path = self.path.as_path().to_path_buf();
@@ -516,11 +550,9 @@ mod tests {
         assert!(result.unwrap().path.len() == 1);
     }
 
-    #[ignore]
     #[test]
-    // Previously this would decode to `Fchohs as 13 dzoqsg!` because the English checker wasn't that good
-    // This test makes sure we can decode it okay
-    // TODO: Skipping this test because the English checker still isn't good.
+    // Previously this would decode to `Fchohs as 13 dzoqsg!` because the English checker
+    // wasn't that good, and Caesar returned the first shift it accepted
     fn test_perform_cracking_successfully_decode_caesar() {
         let _test_db = TestDatabase::default();
         set_test_db_path();

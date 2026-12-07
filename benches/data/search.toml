@@ -7,7 +7,8 @@
 #   expected = the text perform_cracking returns today, checked before measuring.
 #   outcome  = no_solution only. How the search ends today:
 #                exhausted       Ok(None): every decoder rejects the input
-#                false_positive  Ok(Some(..)): it settles on gibberish (usually rot47 -> Vigenere)
+#                false_positive  Ok(Some(..)): it settles on gibberish (before #1031 the two
+#                                gibberish cases ended as rot47 -> Vigenere this way)
 #                timeout         Err(Timeout): still searching when the 1 s timer fires
 #              Only "exhausted" and "timeout" are checked; where a false positive is
 #              found depends on search order, and a slower machine may time out first.
@@ -117,6 +118,14 @@ kind = "single"
 name = "base32"
 layers = ["Base32"]
 input = "JVSWK5BANVSSAYLUEB2GQZJAN5WGIIDMNFTWQ5DIN52XGZJAMFTHIZLSEBWWSZDONFTWQ5BAMFXGIIDCOJUW4ZZAORUGKIDNMFYCYIDUNBSSA23FPEQGC3TEEBQSA5DPOJRWQLQ="
+expected = "Meet me at the old lighthouse after midnight and bring the map, the key and a torch."
+
+[[case]]
+# base32hex (RFC 4648 §7, 0-9A-V)
+kind = "single"
+name = "base32hex"
+layers = ["Base32 Variants"]
+input = "9LIMAT10DLII0OBK41Q6GP90DTM6883CD5JMGT38DTQN6P90C5J78PBI41MMIP3ED5JMGT10C5N68832E9KMSPP0EHK6A83DC5O2O83KD1II0QR5F4G62RJ441GI0T3FE9HMGBG="
 expected = "Meet me at the old lighthouse after midnight and bring the map, the key and a torch."
 
 [[case]]
@@ -329,6 +338,14 @@ kind = "single"
 name = "polybius"
 layers = ["Polybius Square"]
 input = "32 15 15 44  32 15  11 44  44 23 15  34 31 14  31 24 22 23 44 23 34 45 43 15  11 21 44 15 42  32 24 14 33 24 22 23 44  11 33 14  12 42 24 33 22  44 23 15  32 11 35  44 23 15  25 15 54  11 33 14  11  44 34 42 13 23"
+expected = "MEET ME AT THE OLD LIGHTHOUSE AFTER MIDNIGHT AND BRING THE MAP THE KEY AND A TORCH"
+
+[[case]]
+# Pollux, the issue's key . = 1 4 7, - = 2 5 8, x = 3 6 9 0, digits of each class in turn
+kind = "single"
+name = "pollux"
+layers = ["Pollux"]
+input = "253164980325679018326950471437698250184732146975140713824671479501471382564789147013642971540837612490583716247951047382164714950378621954703814761249710543827695014713469820753182469507147316984207351826945087321469750386258912405781347146"
 expected = "MEET ME AT THE OLD LIGHTHOUSE AFTER MIDNIGHT AND BRING THE MAP THE KEY AND A TORCH"
 
 [[case]]
@@ -864,7 +881,7 @@ expected = "a nice day"
 [[case]]
 kind = "no_solution"
 name = "gibberish"
-outcome = "false_positive"
+outcome = "timeout"
 layers = []
 input = "T00 l3= ox+#G WKyV pajU6j qxH@ %B4+a 5Pn^ 7p_v1q 9sLvu *+36i R5rL&3 mVJZI iO0 Ut8_m COTV"
 expected = ""
@@ -872,15 +889,18 @@ expected = ""
 [[case]]
 kind = "no_solution"
 name = "gibberish_long"
-outcome = "false_positive"
+outcome = "timeout"
 layers = []
 input = "9HJJw TR!V H=cH Z&I2 X3J_@ Snyh _IP ~EoSLoS GYs XrRp0 t0Kx Ee~ qCAT O?7Hw 6mz# E9hEZ ?UM Tga% ZhL &&L7X 7Dzu E0i TTUr W%joc kGgj8 LVP=n 1?e Jb4Hz%c BXR5H KCH 8XbG #i!1 G?^i kh1_ b%NX BEaSR Fg!mt 79Fbf LA81ShT ZX8w EMB *@91 ccm# Qpso zOzEM 0ng KV986 lUHo O9uoR GrlpY iQ9R8+ 5uOZ6hf bQT# ^Kc j%^ KoiZYc9 m@_ EjBIi pCUT %pz xggxk7@ bk+ uU7u* T1*tc? zHd2rH fSA EzXfl 2jsl U0oso ^PV +nMqA 4v+j %4^_ !rBi H"
 expected = ""
 
 [[case]]
+# Accented Latin letters. Every decoder used to reject them at once, so the search ran
+# out of candidates; ASCII shift, railfence and others read them now, and the search
+# runs until the timeout without accepting any of what they make.
 kind = "no_solution"
-name = "unicode_exhausts"
-outcome = "exhausted"
+name = "unicode_times_out"
+outcome = "timeout"
 layers = []
 input = "éèêëàâäôöûüçéèêëàâäôöûüçéèêëàâäôöûüçéèêëàâäôöûüç"
 expected = ""

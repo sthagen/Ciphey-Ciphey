@@ -11,6 +11,7 @@ use crate::decoders::atbash_decoder::AtbashDecoder;
 use crate::decoders::backslash_escape_decoder::BackslashEscapeDecoder;
 use crate::decoders::baconian_decoder::BaconianDecoder;
 use crate::decoders::base32_decoder::Base32Decoder;
+use crate::decoders::base32_variants_decoder::Base32VariantsDecoder;
 use crate::decoders::base36_decoder::Base36Decoder;
 use crate::decoders::base58_bitcoin_decoder::Base58BitcoinDecoder;
 use crate::decoders::base58_monero_decoder::Base58MoneroDecoder;
@@ -28,6 +29,7 @@ use crate::decoders::html_entity_decoder::HtmlEntityDecoder;
 use crate::decoders::octal_decoder::OctalDecoder;
 use crate::decoders::ook_decoder::OokDecoder;
 use crate::decoders::playfair_decoder::PlayfairDecoder;
+use crate::decoders::pollux_decoder::PolluxDecoder;
 use crate::decoders::polybius_decoder::PolybiusDecoder;
 use crate::DecoderResult;
 
@@ -92,8 +94,8 @@ use crate::decoders::zlib_decoder::ZlibDecoder;
 
 use crate::decoders::brainfuck_interpreter::BrainfuckInterpreter;
 
+use crate::parallel::*;
 use log::trace;
-use rayon::prelude::*;
 
 /// The struct which contains all of the decoders
 /// Where decoders is crackers, decryptors, etc.
@@ -162,6 +164,8 @@ impl Decoders {
 /// [`Enum`] for our custom results.
 /// if our checker succeed, we return `Break` variant containing [`CrackResult`]
 /// else we return `Continue` with the decoded results.
+// Only the breadth-first search, which WebAssembly builds leave out, reads the results
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub enum MyResults {
     /// Variant containing successful [`CrackResult`]
     Break(CrackResult),
@@ -334,6 +338,7 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
     let mime_encoded_word = Decoder::<MimeEncodedWordDecoder>::new();
     let utf16 = Decoder::<Utf16Decoder>::new();
     let base32 = Decoder::<Base32Decoder>::new();
+    let base32_variants = Decoder::<Base32VariantsDecoder>::new();
     let base36 = Decoder::<Base36Decoder>::new();
     let uuencode = Decoder::<UuencodeDecoder>::new();
     let reversedecoder = Decoder::<ReverseDecoder>::new();
@@ -344,6 +349,7 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
     let baconian = Decoder::<BaconianDecoder>::new();
     let baudot = Decoder::<BaudotDecoder>::new();
     let polybius = Decoder::<PolybiusDecoder>::new();
+    let pollux = Decoder::<PolluxDecoder>::new();
     let caesardecoder = Decoder::<CaesarDecoder>::new();
     let affine = Decoder::<AffineDecoder>::new();
     let railfencedecoder = Decoder::<RailfenceDecoder>::new();
@@ -397,6 +403,12 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
             // step, the search reports the one listed first. Its first check rejects text
             // that isn't JSFuck at the first byte, so running early costs nothing.
             Box::new(jsfuck),
+            // Before the key-searching ciphers: when two decoders find plaintext in the same
+            // step, the search reports the one listed first, and reversed text is also one
+            // of Route Transposition's readings, which reads part of it backwards (`ekam yalp
+            // on ysAll work ando Jack a dull b`). Reverse only answers when the reversed
+            // text is plaintext.
+            Box::new(reversedecoder),
             // Before Vigenere: a Hill plaintext and a Vigenère false positive found in the
             // same step tie on checker class and cost, and the first in this list wins.
             // Vigenère keys turn Hill ciphertexts into English-looking junk
@@ -416,14 +428,14 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
             // class and cost when both are found in the same step, and the first in this
             // list is reported.
             Box::new(playfair),
-            // Before Vigenere: on unspaced text both can return an English hit at Medium
-            // sensitivity from the same step, which ties on checker class and cost and
-            // keeps this order, and Vigenere keys can turn an autokey ciphertext into text
-            // the English checker accepts.
+            // Before Vigenere: on unspaced text both can return an English hit from the
+            // same step, which ties on checker class and cost and keeps this order, and
+            // Vigenere keys can turn an autokey ciphertext into text the English checker
+            // accepts.
             Box::new(vigenere_autokey),
-            // Before Vigenere: on text without spaces both can find plaintext the Medium
-            // English check accepts in the same step, where they tie on checker class and
-            // cost and keep this order. Vigenere turns a Beaufort ciphertext into junk that
+            // Before Vigenere: on text without spaces both can find plaintext the English
+            // check accepts in the same step, where they tie on checker class and cost and
+            // keep this order. Vigenere turns a Beaufort ciphertext into junk that
             // check can accept; Beaufort only answers with a key whose decryption reads as
             // English quadgrams.
             Box::new(beaufort),
@@ -437,7 +449,6 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
             Box::new(rot18),
             Box::new(vigenere),
             Box::new(xor_repeating_key),
-            Box::new(reversedecoder),
             // Before Base64, and so before railfence and rot47 too: results found in the
             // same step tie on checker class and cost and keep this order. The y64 reading
             // of `aGVsbG8gd29ybGQ-` (`hello world`) has to beat Base64's `hello world>`.
@@ -469,6 +480,7 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
             Box::new(octal),
             Box::new(html_entity),
             Box::new(base32),
+            Box::new(base32_variants),
             Box::new(base36),
             Box::new(uuencode),
             // Before rot47: when two decoders find plaintext in the same step the search
@@ -510,6 +522,8 @@ pub fn filter_and_get_decoders(_text_struct: &DecoderResult) -> Decoders {
             // Before rot47, which shifts digits to other digits that LemmeKnow can take for
             // a number it knows, and so can win a tie in the same search step
             Box::new(polybius),
+            // Before rot47 for the same reason: Pollux ciphertexts are digit strings too
+            Box::new(pollux),
             Box::new(caesardecoder),
             Box::new(affine),
             Box::new(railfencedecoder),

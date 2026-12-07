@@ -15,6 +15,7 @@ use crate::decoders::backslash_escape_decoder::BackslashEscapeDecoder;
 use crate::decoders::baconian_decoder::BaconianDecoder;
 use crate::decoders::base100_decoder::Base100Decoder;
 use crate::decoders::base32_decoder::Base32Decoder;
+use crate::decoders::base32_variants_decoder::Base32VariantsDecoder;
 use crate::decoders::base36_decoder::Base36Decoder;
 use crate::decoders::base58_bitcoin_decoder::Base58BitcoinDecoder;
 use crate::decoders::base58_flickr_decoder::Base58FlickrDecoder;
@@ -58,6 +59,7 @@ use crate::decoders::null_cipher_decoder::NullCipherDecoder;
 use crate::decoders::octal_decoder::OctalDecoder;
 use crate::decoders::ook_decoder::OokDecoder;
 use crate::decoders::playfair_decoder::PlayfairDecoder;
+use crate::decoders::pollux_decoder::PolluxDecoder;
 use crate::decoders::polybius_decoder::PolybiusDecoder;
 use crate::decoders::punycode_decoder::PunycodeDecoder;
 use crate::decoders::quoted_printable_decoder::QuotedPrintableDecoder;
@@ -159,10 +161,10 @@ decoder_functions! {
     /// key, use [`affine_with_key`](super::affine_with_key).
     ///
     /// ```
-    /// let decoded = ciphey::decoders::affine("IHHWVC SWFRCP");
+    /// let decoded = ciphey::decoders::affine("Afccx, Bxscy!");
     /// let plaintext = decoded.plaintext().unwrap();
-    /// assert_eq!(plaintext.text, "AFFINE CIPHER");
-    /// assert_eq!(plaintext.key.as_deref(), Some("a=5, b=8"));
+    /// assert_eq!(plaintext.text, "Hello, World!");
+    /// assert_eq!(plaintext.key.as_deref(), Some("a=7, b=3"));
     /// ```
     affine: AffineDecoder, aliases [], key Some(keys::AFFINE);
 
@@ -232,6 +234,19 @@ decoder_functions! {
     /// assert_eq!(decoded.candidates[0].text, "hello world");
     /// ```
     base32: Base32Decoder, aliases ["b32"], key None;
+
+    /// Decodes Base32 written with base32hex, Crockford's or the z-base-32 alphabet, trying
+    /// each one. The key names the alphabet. Standard Base32 is [`base32`](fn@base32).
+    ///
+    /// ```
+    /// let decoded = ciphey::decoders::base32_variants(
+    ///     "AHM6A83HENMP6TS0C9S6YXVE41K6YY10D9TPTW3K41QQCSBJ41T6GS90DHGQMY90CHQPE",
+    /// );
+    /// let plaintext = decoded.plaintext().unwrap();
+    /// assert_eq!(plaintext.text, "The quick brown fox jumps over the lazy dog");
+    /// assert_eq!(plaintext.key.as_deref(), Some("Crockford"));
+    /// ```
+    base32_variants: Base32VariantsDecoder, aliases [], key None;
 
     /// Decodes Base36, text written as one number in base 36 (digits `0` to `9`, then `a` to
     /// `z`, in either case).
@@ -706,6 +721,21 @@ decoder_functions! {
     /// assert_eq!(plaintext.key.as_deref(), Some("TREASUBCDFGHIKLMNOPQVWXYZ"));
     /// ```
     playfair: PlayfairDecoder, aliases [], key Some(keys::PLAYFAIR);
+
+    /// Cracks the Pollux cipher, Morse code written with digits: each digit stands for a
+    /// dot, a dash or the separator between letters (two between words). Ciphey tries the
+    /// digit classes that split the text into Morse letters, ranks the readings by English
+    /// quadgram statistics and checks the best few. The key is the classes, such as
+    /// `. = 1 4 7, - = 2 5 8, x = 3 6 9 0`.
+    ///
+    /// ```
+    /// // "HELLO WORLD" with `. = 1 4 7, - = 2 5 8, x = 3 6 9 0`
+    /// let decoded = ciphey::decoders::pollux("7774640754467514028890485358201240751738773");
+    /// let plaintext = decoded.plaintext().unwrap();
+    /// assert_eq!(plaintext.text, "HELLO WORLD");
+    /// assert_eq!(plaintext.key.as_deref(), Some(". = 1 4 7, - = 2 5 8, x = 3 6 9 0"));
+    /// ```
+    pollux: PolluxDecoder, aliases [], key None;
 
     /// Decodes the Polybius square cipher: each letter as its row and column in a 5×5
     /// square with I and J in one cell, written as digits (`23` is H) or as letters from

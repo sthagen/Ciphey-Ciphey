@@ -89,6 +89,8 @@ pub mod backslash_escape_decoder;
 pub mod baconian_decoder;
 /// The base32_decoder module decodes base32
 pub mod base32_decoder;
+/// The base32_variants_decoder module decodes base32hex, Crockford's Base32 and z-base-32
+pub mod base32_variants_decoder;
 /// The base36_decoder module decodes Base36 (bytes as one big-endian radix-36 integer)
 pub mod base36_decoder;
 /// The base58_bitcoin_decoder module decodes base58 bitcoin
@@ -267,11 +269,14 @@ pub mod yunying_decoder;
 
 /// The null_cipher_decoder module finds messages hidden in null ciphers such as acrostics
 pub mod null_cipher_decoder;
+/// The pollux_decoder module cracks the Pollux cipher (Morse encoded with digits)
+pub mod pollux_decoder;
 
 use atbash_decoder::AtbashDecoder;
 use backslash_escape_decoder::BackslashEscapeDecoder;
 use baconian_decoder::BaconianDecoder;
 use base32_decoder::Base32Decoder;
+use base32_variants_decoder::Base32VariantsDecoder;
 use base36_decoder::Base36Decoder;
 use base58_bitcoin_decoder::Base58BitcoinDecoder;
 use base58_flickr_decoder::Base58FlickrDecoder;
@@ -321,6 +326,7 @@ use null_cipher_decoder::NullCipherDecoder;
 use octal_decoder::OctalDecoder;
 use ook_decoder::OokDecoder;
 use playfair_decoder::PlayfairDecoder;
+use pollux_decoder::PolluxDecoder;
 use polybius_decoder::PolybiusDecoder;
 use punycode_decoder::PunycodeDecoder;
 use quoted_printable_decoder::QuotedPrintableDecoder;
@@ -383,6 +389,8 @@ pub enum DecoderType {
     PlayfairDecoder(playfair_decoder::PlayfairDecoder),
     /// base32 decoder
     Base32Decoder(base32_decoder::Base32Decoder),
+    /// base32 decoder for other alphabets
+    Base32VariantsDecoder(base32_variants_decoder::Base32VariantsDecoder),
     /// base36 decoder
     Base36Decoder(base36_decoder::Base36Decoder),
     /// base58 bitcoin decoder
@@ -523,6 +531,8 @@ pub enum DecoderType {
     T9Decoder(t9_decoder::T9Decoder),
     /// null cipher (acrostic) decoder
     NullCipherDecoder(null_cipher_decoder::NullCipherDecoder),
+    /// Pollux (Morse with digits) decoder
+    PolluxDecoder(pollux_decoder::PolluxDecoder),
 }
 
 /// Wrapper struct to hold Decoders for DECODER_MAP
@@ -662,6 +672,10 @@ pub static DECODER_MAP: Lazy<HashMap<&str, DecoderBox>> = Lazy::new(|| {
         ),
         ("UTF-16", DecoderBox::new(Decoder::<Utf16Decoder>::new())),
         ("Base32", DecoderBox::new(Decoder::<Base32Decoder>::new())),
+        (
+            "Base32 Variants",
+            DecoderBox::new(Decoder::<Base32VariantsDecoder>::new()),
+        ),
         ("Base36", DecoderBox::new(Decoder::<Base36Decoder>::new())),
         (
             "Uuencode",
@@ -771,5 +785,6 @@ pub static DECODER_MAP: Lazy<HashMap<&str, DecoderBox>> = Lazy::new(|| {
             "Null cipher",
             DecoderBox::new(Decoder::<NullCipherDecoder>::new()),
         ),
+        ("Pollux", DecoderBox::new(Decoder::<PolluxDecoder>::new())),
     ])
 });

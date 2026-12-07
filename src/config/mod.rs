@@ -1,13 +1,17 @@
 /// import general checker
 use lemmeknow::Identifier;
-use memmap2::Mmap;
 use once_cell::sync::{Lazy, OnceCell};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io;
-use std::io::{Read, Write};
-use std::path::Path;
+// The config file and wordlist files: native targets only (WebAssembly has no files)
+#[cfg(not(target_family = "wasm"))]
+use {
+    memmap2::Mmap,
+    std::fs::{self, File},
+    std::io,
+    std::io::{Read, Write},
+    std::path::Path,
+};
 
 /// Library input is the default API input
 /// The CLI turns its arguments into a LibraryInput struct
@@ -65,9 +69,17 @@ pub struct Config {
     pub wordlist: Option<HashSet<String>>,
     /// Colourscheme hashmap
     pub colourscheme: HashMap<String, String>,
-    /// Enables enhanced plaintext detection using a BERT model.
+    /// Ignored. "Enhanced detection" never loaded a model: it only switched the English
+    /// checker to its most lenient sensitivity, which more than quadrupled false
+    /// positives, so it was removed (<https://github.com/bee-san/Ciphey/issues/1031>).
+    /// Still read from `config.toml` so existing config files keep working without a
+    /// warning, but no longer written. It will be removed in a later release.
+    #[deprecated(note = "ignored: enhanced detection was removed, see issue #1031")]
+    #[serde(skip_serializing)]
     pub enhanced_detection: bool,
-    /// Path to the enhanced detection model. If None, will use the default path.
+    /// Ignored, like [`Config::enhanced_detection`].
+    #[deprecated(note = "ignored: enhanced detection was removed, see issue #1031")]
+    #[serde(skip_serializing)]
     pub model_path: Option<String>,
 }
 
@@ -120,6 +132,7 @@ const LEMMEKNOW_DEFAULT_CONFIG: Identifier = Identifier {
 };
 
 /// Convert Config fields into an Identifier
+#[cfg(not(target_family = "wasm"))]
 fn make_identifier_from_config(config: &Config) -> Identifier {
     Identifier {
         min_rarity: config.lemmeknow_min_rarity,
@@ -132,12 +145,14 @@ fn make_identifier_from_config(config: &Config) -> Identifier {
 }
 
 /// Update Config's Identifier field from its serialization fields
+#[cfg(not(target_family = "wasm"))]
 fn update_identifier_in_config(config: &mut Config) {
     config.lemmeknow_config = make_identifier_from_config(config);
 }
 
 impl Default for Config {
     fn default() -> Self {
+        #[allow(deprecated)]
         let mut config = Config {
             verbose: 0,
             lemmeknow_config: LEMMEKNOW_DEFAULT_CONFIG,
@@ -186,6 +201,7 @@ impl Default for Config {
 /// This function will panic if:
 /// - The home directory cannot be found
 /// - The ciphey directory cannot be created
+#[cfg(not(target_family = "wasm"))]
 pub fn get_config_file_path() -> std::path::PathBuf {
     let mut path = dirs::home_dir().expect("Could not find home directory");
     path.push(".ciphey");
@@ -204,6 +220,7 @@ pub fn get_config_file_path() -> std::path::PathBuf {
 ///
 /// This function will panic if the config file path cannot be determined
 /// (see `get_config_file_path`).
+#[cfg(not(target_family = "wasm"))]
 pub fn create_default_config_file() -> std::io::Result<()> {
     let config = Config::default();
     let toml_string = toml::to_string_pretty(&config)
@@ -215,6 +232,7 @@ pub fn create_default_config_file() -> std::io::Result<()> {
 }
 
 /// Read and parse the config file
+#[cfg(not(target_family = "wasm"))]
 fn read_config_file() -> std::io::Result<String> {
     let path = get_config_file_path();
     let mut file = File::open(&path)?;
@@ -226,6 +244,7 @@ fn read_config_file() -> std::io::Result<String> {
 /// Parse a TOML string into a Config struct, warning about unknown keys
 ///
 /// Returns an error if `contents` isn't valid TOML or a setting has the wrong type.
+#[cfg(not(target_family = "wasm"))]
 fn parse_toml_with_unknown_keys(contents: &str) -> Result<Config, toml::de::Error> {
     // First parse into a generic Value to check for unknown keys
     let parsed_value: toml::Value = toml::from_str(contents)?;
@@ -235,6 +254,8 @@ fn parse_toml_with_unknown_keys(contents: &str) -> Result<Config, toml::de::Erro
         let known_keys = [
             "verbose",
             "lemmeknow_min_rarity",
+            // Ignored since enhanced detection was removed, but configs written by older
+            // versions have them
             "enhanced_detection",
             "model_path",
             "lemmeknow_max_rarity",
@@ -286,6 +307,7 @@ fn parse_toml_with_unknown_keys(contents: &str) -> Result<Config, toml::de::Erro
 /// This implementation uses memory mapping for large files.
 /// `unsafe { Mmap::map(&file) }` is required because the map could become invalid
 /// if the underlying file is modified while the mapping is in use.
+#[cfg(not(target_family = "wasm"))]
 pub fn load_wordlist<P: AsRef<Path>>(path: P) -> io::Result<HashSet<String>> {
     let mut file = File::open(path)?;
     let file_size = file.metadata()?.len();
@@ -309,6 +331,7 @@ pub fn load_wordlist<P: AsRef<Path>>(path: P) -> io::Result<HashSet<String>> {
 
 /// Collects the trimmed, non-empty lines of a wordlist, skipping lines that aren't
 /// valid UTF-8
+#[cfg(not(target_family = "wasm"))]
 fn parse_wordlist(contents: &[u8]) -> HashSet<String> {
     let mut wordlist = HashSet::new();
     let mut skipped = 0;
@@ -330,6 +353,7 @@ fn parse_wordlist(contents: &[u8]) -> HashSet<String> {
 }
 
 /// Get configuration from file or create default if it doesn't exist
+#[cfg(not(target_family = "wasm"))]
 pub fn get_config_file_into_struct() -> Config {
     let path = get_config_file_path();
 
@@ -402,6 +426,7 @@ pub fn get_config_file_into_struct() -> Config {
 ///
 /// The setup returns everything in one map, so the settings are taken out of it
 /// and the colour roles that are left become the colour scheme.
+#[cfg(not(target_family = "wasm"))]
 fn config_from_first_run(mut answers: HashMap<String, String>) -> Config {
     let mut config = Config::default();
     if let Some(timeout) = answers.remove("timeout") {
@@ -410,16 +435,13 @@ fn config_from_first_run(mut answers: HashMap<String, String>) -> Config {
     if let Some(top_results) = answers.remove("top_results") {
         config.top_results = top_results == "true";
     }
-    if let Some(enhanced_detection) = answers.remove("enhanced_detection") {
-        config.enhanced_detection = enhanced_detection == "true";
-    }
-    config.model_path = answers.remove("model_path");
     config.wordlist_path = answers.remove("wordlist_path");
     config.colourscheme = answers;
     config
 }
 
 /// Save a Config struct to a file
+#[cfg(not(target_family = "wasm"))]
 fn save_config_to_file(config: &Config, path: &std::path::Path) {
     let toml_string = toml::to_string_pretty(config).expect("Could not serialize config");
     let mut file = File::create(path).expect("Could not create config file");
@@ -449,7 +471,7 @@ mod tests {
     #[test]
     fn first_run_answers_become_settings() {
         // These answers used to be saved as entries in the colour scheme, so choosing
-        // top results mode or enhanced detection during the first run did nothing.
+        // top results mode during the first run did nothing.
         let answers: HashMap<String, String> = [
             ("informational", "255,215,0"),
             ("warning", "255,0,0"),
@@ -458,8 +480,6 @@ mod tests {
             ("statement", "255,255,255"),
             ("top_results", "true"),
             ("timeout", "3"),
-            ("enhanced_detection", "true"),
-            ("model_path", "/models/model.bin"),
             ("wordlist_path", "/wordlists/words.txt"),
         ]
         .into_iter()
@@ -470,8 +490,6 @@ mod tests {
 
         assert!(config.top_results);
         assert_eq!(config.timeout, 3);
-        assert!(config.enhanced_detection);
-        assert_eq!(config.model_path.as_deref(), Some("/models/model.bin"));
         assert_eq!(
             config.wordlist_path.as_deref(),
             Some("/wordlists/words.txt")
@@ -488,6 +506,21 @@ mod tests {
                 "warning"
             ]
         );
+    }
+
+    #[test]
+    fn enhanced_detection_keys_are_read_but_not_written() {
+        // Config files written before enhanced detection was removed still parse,
+        // without an unknown-key warning, and the keys aren't written back
+        let config = parse_toml_with_unknown_keys(
+            "enhanced_detection = true\nmodel_path = \"/home/me/.ciphey/models/model.bin\"\ntimeout = 7\n",
+        )
+        .unwrap();
+        assert_eq!(config.timeout, 7);
+        let written = toml::to_string_pretty(&config).unwrap();
+        assert!(!written.contains("enhanced_detection"), "{written}");
+        assert!(!written.contains("model_path"), "{written}");
+        assert!(written.contains("timeout = 7"), "{written}");
     }
 
     #[test]
